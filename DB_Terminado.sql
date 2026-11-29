@@ -1,4 +1,4 @@
-DROP DATABASE IF EXISTS platafoma_jogos_db;
+DROP DATABASE IF EXISTS plataforma_jogos;
 CREATE DATABASE plataforma_jogos;
 USE plataforma_jogos;
 
@@ -6,7 +6,7 @@ CREATE TABLE Cliente(
 	idCliente INT NOT NULL PRIMARY KEY AUTO_INCREMENT,
     nome VARCHAR(255) NOT NULL,
     email VARCHAR(255) UNIQUE KEY NOT NULL,
-    senha VARCHAR(255) UNIQUE KEY NOT NULL,
+    senha VARCHAR(255) NOT NULL,
     cpf CHAR(14) NOT NULL,
 	dataCadastro DATE NOT NULL DEFAULT(CURRENT_DATE)
 );
@@ -27,7 +27,7 @@ CREATE TABLE Desenvolvedora(
     
 CREATE TABLE Categoria(
 
-	id_Categoria INT PRIMARY KEY NOT NULL AUTO_INCREMENT,
+	idCategoria INT PRIMARY KEY NOT NULL AUTO_INCREMENT,
     nome VARCHAR(255) NOT NULL
 );
 
@@ -39,16 +39,17 @@ CREATE TABLE Jogo(
     preco FLOAT NOT NULL CHECK (preco >= 0),
     dataLancamento DATE NOT NULL,
     classificacaoIndicativa INT NOT NULL DEFAULT 0 CHECK(classificacaoIndicativa IN (0, 10, 12, 14, 16, 18)),
-    desenvolvedora_id_Desenvolvedora INT NOT NULL,
+    Desenvolvedora_idDesenvolvedora INT NOT NULL,
     JogoBase_DLC INT NULL,
-    CONSTRAINT fk_Jogo_Desenvolvedora FOREIGN KEY (desenvolvedora_idDesenvolvedora) REFERENCES Desenvolvedora (idDesenvolvedora),
+    CONSTRAINT fk_Jogo_Desenvolvedora FOREIGN KEY (Desenvolvedora_idDesenvolvedora) REFERENCES Desenvolvedora (idDesenvolvedora),
     CONSTRAINT fk_Jogo_Base FOREIGN KEY (JogoBase_DLC) REFERENCES Jogo (idJogo) ON DELETE SET NULL
 );
 
 CREATE TABLE Jogo_Categoria(
 
-	Jogo_idJogo INT PRIMARY KEY NOT NULL,
-    Categoria_idCategoria INT PRIMARY KEY NOT NULL,
+	Jogo_idJogo INT NOT NULL,
+    Categoria_idCategoria INT NOT NULL,
+    PRIMARY KEY (Jogo_idJogo, Categoria_idCategoria),
     CONSTRAINT fk_Jogo_Categoria_Jogo FOREIGN KEY (Jogo_idJogo) REFERENCES Jogo (idJogo) ON DELETE CASCADE,
     CONSTRAINT fk_Jogo_Categoria_Categoria FOREIGN KEY (Categoria_idCategoria) REFERENCES Categoria (idCategoria) ON DELETE CASCADE
 );
@@ -58,7 +59,7 @@ CREATE TABLE Pedido(
 	idPedido INT NOT NULL PRIMARY KEY AUTO_INCREMENT,
     dataPedido DATE NOT NULL DEFAULT(CURRENT_DATE),
     valorTotal Float NOT NULL DEFAULT 0,
-    statusPedido VARCHAR(45) NOT NULL DEFAULT 'PENDENTE' CHECK(statusPedido IN ('PENDENTE', 'PAGO', 'CANCELADO')),
+    status VARCHAR(45) NOT NULL DEFAULT 'PENDENTE' CHECK(status IN ('PENDENTE', 'PAGO', 'CANCELADO')),
     Cliente_idCliente INT NOT NULL,
     CONSTRAINT fk_Pedido_Cliente FOREIGN KEY (Cliente_idCliente) REFERENCES Cliente (idCliente),
     CONSTRAINT ck_Pedido_Valor CHECK (valorTotal >= 0)
@@ -66,10 +67,11 @@ CREATE TABLE Pedido(
 
 CREATE TABLE Item_Pedido(
 
-	Pedido_idPedido INT PRIMARY KEY NOT NULL,
-    Jogo_idJogo INT PRIMARY KEY NOT NULL,
+	Pedido_idPedido INT NOT NULL,
+    Jogo_idJogo INT NOT NULL,
     precoUnitario FLOAT NOT NULL CHECK(precoUnitario >= 0),
     chaveAtivacao VARCHAR(45) NULL,
+    PRIMARY KEY (Pedido_idPedido, Jogo_idJogo),
     CONSTRAINT fk_Item_Pedido_Pedido FOREIGN KEY (Pedido_idPedido) REFERENCES Pedido (idPedido) ON DELETE CASCADE,
     CONSTRAINT fk_Item_Pedido_Jogo FOREIGN KEY (Jogo_idJogo) REFERENCES Jogo (idJogo)
 );
@@ -77,9 +79,10 @@ CREATE TABLE Item_Pedido(
 DELIMITER $$
 CREATE FUNCTION fn_total_gasto_cliente(p_idCliente INT)
 RETURNS FLOAT
+READS SQL DATA
 BEGIN
 	RETURN (SELECT COALESCE(SUM(valorTotal), 0)
-		FROM Pedido WHERE Clinte_idCliente = p_idCliente AND status = 'PAGO');
+		FROM Pedido WHERE Cliente_idCliente = p_idCliente AND status = 'PAGO');
 END$$
 
 CREATE TRIGGER trg_item_pedido_ai
@@ -89,7 +92,7 @@ CREATE TRIGGER trg_item_pedido_ai
 		UPDATE Pedido
 			SET valorTotal = (SELECT COALESCE(SUM(precoUnitario), 0)
             FROM Item_Pedido
-WHERE Pedido_idPedido = NEW.Pedido_idPedido) WHERE idPEDIDO = NEW.Pedido_idPedido;
+			WHERE Pedido_idPedido = NEW.Pedido_idPedido) WHERE idPedido = NEW.Pedido_idPedido;
 
 END $$
 
@@ -109,25 +112,25 @@ CREATE PROCEDURE sp_pagar_pedido(IN p_idPedido INT)
 	BEGIN
 		START TRANSACTION;
         
-        SET @v_idCliente = NULL; /* @v_idCliente e todos outros valores do tipo guardam variaveis para eu conseguir usar depois no codigo, assim consigo melhorar ele */
+        SET @v_idCliente = NULL;
         SET @v_status = NULL;
         SET @v_total = NULL;
         SET @v_saldo = NULL;
         
-        SELECT Cliente_idCliente, statusPedido, valorTotal 
+        SELECT Cliente_idCliente, status, valorTotal 
         INTO @v_idCliente, @v_status, @v_total 
         FROM Pedido WHERE idPedido = p_idPedido 
         FOR UPDATE;
         IF @v_status IS NULL THEN ROLLBACK;
 			SELECT 'Pedido não encontrado.' AS mensagem;
-		ELSEIF @v_statis <> 'PENDENTE' THEN 
+		ELSEIF @v_status <> 'PENDENTE' THEN 
 			ROLLBACK;
-			SELECT 'Seu pedigo NÃO ESTA PENDENTE.' AS mensagem;
+			SELECT 'Seu pedido NÃO ESTA PENDENTE.' AS mensagem;
 		ELSEIF @v_total <= 0 THEN
 			ROLLBACK;
             SELECT 'Pedido sem itens' AS mensagem;
         ELSE
-			SELECT saldo INTo @v_saldo
+			SELECT saldo INTO @v_saldo
 				FROM Carteira
                 WHERE Cliente_idCliente = @v_idCliente
                  FOR UPDATE;
@@ -153,20 +156,20 @@ CREATE PROCEDURE sp_pagar_pedido(IN p_idPedido INT)
 	DELIMITER ;
     
     CREATE VIEW vw_vendas_detalhadas AS 
-		SELECT p.idPedido, p.dataPedido, p.status, c.idCliente, c.nome AS cliente, j.titutlo AS jogo, d.nome AS desenvolvedora, ip.precoUnitario, ip.chaveAtivacao
-			FROM Pedido p JOIN CLIENTE c
+		SELECT p.idPedido, p.dataPedido, p.status, c.idCliente, c.nome AS cliente, j.titulo AS jogo, d.nome AS desenvolvedora, ip.precoUnitario, ip.chaveAtivacao
+			FROM Pedido p JOIN Cliente c
             ON c.idCliente = p.Cliente_idCliente
             JOIN Item_Pedido ip
             ON ip.Pedido_idPedido = p.idPedido
             JOIN Jogo j 
             ON j.idJogo = ip.Jogo_idJogo
-            JOIN Desenvolvedora d ON d.idDesenvovledora = j.Desenvolvedora_idDesenvolvedora;
+            JOIN Desenvolvedora d ON d.idDesenvolvedora = j.Desenvolvedora_idDesenvolvedora;
 	
-    CREATE VIEW vw_catalogo_jogos AS /*GROUP_CONCAT junta todos os valores de uma string em uma unica linha */
-    SELECt j.idJogo, j.titulo, d.nome AS desenvolvedora, j.preco, j.classificacaoIndicativa, jb.titulo AS jogoBase, 
-    GROUP_CONCAT(cat.nome ORDER BY cat.nome SEPARATOR', ') AS categorias 
-    FROM Jogo JOIN Desenvolvedora d
-    ON d.idDesenvolvedora = j.Desenvovledora_idDesenvolvedora
+    CREATE VIEW vw_catalogo_jogos AS
+    SELECT j.idJogo, j.titulo, d.nome AS desenvolvedora, j.preco, j.classificacaoIndicativa, jb.titulo AS jogoBase, 
+    GROUP_CONCAT(cat.nome ORDER BY cat.nome SEPARATOR ', ') AS categorias 
+    FROM Jogo j JOIN Desenvolvedora d
+    ON d.idDesenvolvedora = j.Desenvolvedora_idDesenvolvedora
     LEFT JOIN Jogo jb 
     ON jb.idJogo = j.JogoBase_DLC
 	LEFT JOIN Jogo_Categoria jc
@@ -175,7 +178,7 @@ CREATE PROCEDURE sp_pagar_pedido(IN p_idPedido INT)
 GROUP BY j.idJogo, j.titulo, d.nome, j.preco, j.classificacaoIndicativa, jb.titulo;
 
 
-INSERT INTO Cliente (nome, email, senha, cpf, dataCadastro) VALUES /* SHA2 é criptografia para usar na senha */
+INSERT INTO Cliente (nome, email, senha, cpf, dataCadastro) VALUES
 	('Ana Souza', 'ana.souza@email.com', SHA2('ana@2024', 256), '123.456.789-01', '2024-01-10'),
 	('Bruno Lima', 'bruno.lima@email.com', SHA2('bruno@2024', 256), '234.567.890-12', '2024-02-15'),
 	('Carla Mendes', 'carla.mendes@email.com', SHA2('carla@2024', 256), '345.678.901-23', '2024-03-20'),
@@ -193,40 +196,6 @@ INSERT INTO Carteira (saldo, Cliente_idCliente) VALUES
 (20.00, 6);
     
 INSERT INTO Desenvolvedora (nome) VALUES
-('CD Projekt RED'),
-('Valve'),
-('Mojang Studios'),
-('Supergiant Games'),
-('Team Cherry');
-
-INSERT INTO Categoria (nome) VALUES
-('RPG'),
-('Ação'),
-('Puzzle'),
-('Aventura'),
-('Sandbox'),
-('Metroidvania'),
-('Roguelike');
-
-INSERT INTO Jogo (titulo, descricao, preco, dataLancamento, classificacaoIndicativa, Desenvolvedora_idDesenvolvedora, JogoBase_DLC) VALUES
-('The Witcher 3: Wild Hunt', 'RPG de mundo aberto com o caçador de monstros Geralt.', 79.99, '2015-05-19', 18, 1, NULL),
-('The Witcher 3: Blood and Wine', 'Expansão com a nova região de Toussaint.', 39.99, '2016-05-31', 18, 1, 1),
-('Portal 2', 'Quebra-cabeças em primeira pessoa com portais.', 36.99, '2011-04-19', 10, 2, NULL),
-('Half-Life: Alyx', 'Ação em realidade virtual no universo Half-Life.', 59.99, '2020-03-23', 16, 2, NULL),
-('Minecraft', 'Construa e explore mundos infinitos de blocos.', 99.99, '2011-11-18',  0, 3, NULL),
-('Hades', 'Roguelike de ação: escape do submundo grego.', 47.99, '2020-09-17', 12, 4, NULL),
-('Hollow Knight', 'Aventura metroidvania em um reino de insetos.', 27.99, '2017-02-24', 10, 5, NULL);
-
-
-INSERT INTO Jogo_Categoria (Jogo_idJogo, Categoria_idCategoria) VALUES
-(1, 1), (1, 4),
-(2, 1), (2, 4),
-(3, 3), (3, 4),
-(4, 2), (4, 4),
-(5, 5), (5, 4),
-(6, 7), (6, 2),
-(7, 6), (7, 4);
-
 ('CD Projekt RED'),
 ('Valve'),
 ('Mojang Studios'),
@@ -325,6 +294,12 @@ GRANT EXECUTE ON PROCEDURE plataforma_jogos.sp_pagar_pedido TO 'role_atendimento
 
 GRANT EXECUTE ON FUNCTION plataforma_jogos.fn_total_gasto_cliente TO 'role_atendimento';
 
+CREATE USER 'atendente_ana'@'localhost' IDENTIFIED BY 'Ana@2024!';
+
+CREATE USER 'atendente_bruno'@'localhost' IDENTIFIED BY 'Bruno@2024!';
+
+GRANT 'role_atendimento' TO 'atendente_ana'@'localhost', 'atendente_bruno'@'localhost';
+
 SET DEFAULT ROLE 'role_atendimento' TO 'atendente_ana'@'localhost', 'atendente_bruno'@'localhost';
 
 SHOW GRANTS FOR 'atendente_ana'@'localhost' USING 'role_atendimento';
@@ -336,7 +311,7 @@ SELECT c.idCliente, c.nome, c.email, ca.saldo FROM Cliente c
     ON ca.Cliente_idCliente = c.idCliente
 ORDER BY ca.saldo DESC;
 
-SELECT c.nome, COUNT(p.idPedido) AS qtd_pedidos, /* ROUND ARREDONDA, SUM SOMA, COALESCE RETORNA PRIMEIRO VALOR NAO NULO */
+SELECT c.nome, COUNT(p.idPedido) AS qtd_pedidos,
 	ROUND(COALESCE(SUM(p.valorTotal), 0), 2) AS total_pedidos
     FROM Cliente c
     LEFT JOIN Pedido p
@@ -404,5 +379,4 @@ SELECT idPedido, status, valorTotal FROM Pedido WHERE idPedido IN (5, 6);
 
 SELECT Pedido_idPedido, Jogo_idJogo, chaveAtivacao FROM Item_Pedido WHERE Pedido_idPedido IN (5, 6);
 
-SELECT Cliente_idCliente, saldo FROM Carteira WHERE Cliente_idCliente IN (4, 5);
 SELECT Cliente_idCliente, saldo FROM Carteira WHERE Cliente_idCliente IN (4, 5);
